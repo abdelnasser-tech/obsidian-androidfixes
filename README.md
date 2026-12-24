@@ -11,6 +11,50 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
+Version 2.73 adds the user-approved one-time vault-wide OBJ
+scrub. Four seconds after workspace attach it scans every
+markdown file sequentially (yielding every 10 files), skips
+files open in a leaf (clean-on-open owns those), and rewrites
+only files containing U+FFFC via atomic vault.process, logging
+obj-scrub per file and a done summary with scanned, cleaned,
+removed, and skippedOpen counts. A localStorage flag
+(oaf-obj-vault-scrub-v1) is set only after completion, so an
+interrupted scan retries next launch and a completed one never
+reruns. Manual rerun from the console:
+window.__oafObjVaultScrub(true). No CSS or parity surface is
+touched. Installs over signed 2.72/2.71.
+
+Version 2.72 closes the remaining OBJ gaps found in the Dec 22
+parity handoff. SanitizingInputConnection now overrides
+commitContent (rich-content insertion): the description label is
+stripped and every commitContent is logged, since InputContentInfo
+carries a Uri and description, no text body. Every stripper path
+(commitText, setComposingText, completion, correction,
+TextAttribute overloads, clipboard, paste, beforeinput, drop) now
+logs obj-strip with its path when it removes U+FFFC, so the
+LSPosed log proves which route leaks. Existing-note cleanup now
+works in Live Reading: its transactionFilter silently drops plain
+docChanged dispatches, so the cleanup dispatch carries
+Transaction.addToHistory.of(false) there, verifies the document
+actually changed, and falls back to vault.process when a filter
+still blocks it. The injected style is back to the exact parity
+string (the 2.71 widgetBuffer font-size addition is removed); no
+cm-line, header, gutter, or background rules are touched.
+Note there were two different 2.71 builds (parity copy without
+existing-note cleanup, and the signed cleanup build); 2.72
+supersedes both and installs over the signed 2.71.
+
+Version 2.71 removes U+FFFC (OBJ) already stored in a note, not
+just OBJ arriving through keyboard, clipboard, or paste. Each
+visible markdown leaf is scanned (document-identity cached, so
+an unchanged note costs nothing on the 700ms watchdog) and every
+U+FFFC is deleted through a normal CodeMirror dispatch, so the
+file itself is cleaned and syncs clean. Reading view rendered
+text is stripped directly, with a throttled vault.process
+fallback when no editor instance exists. Skipped while a modal
+is open or an IME composition is active. Notes clean themselves
+when opened; there is no vault-wide sweep.
+
 Version 2.20 diagnostic logging in fitImagesToWidth.
 
 Version 2.19 widens embed parents with overflow visible,
@@ -167,6 +211,9 @@ back to Live Preview.
    - Injected JS adds capture-phase `paste` and `beforeinput` listeners
      that strip U+FFFC and insert via `execCommand('insertText')`,
      preserving CodeMirror undo history and the current mode.
+   - Since 2.71, injected JS also deletes U+FFFC already stored in
+     an open note (see above), which the input-side strippers
+     could never reach.
 
 2. **Live Preview rendering / unfocused parse freeze**
    - Forces `View.LAYER_TYPE_HARDWARE` on WebViews (constructors,
@@ -220,5 +267,13 @@ Requires JDK 17 and Android SDK platform 34 (AGP 8.13.2, Kotlin 2.3.21, Gradle 8
 
 Release signing reads `keystore.properties` in the project root
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) when present.
+The installed release line uses signer certificate SHA-256
+`c1220e3175f3270e1fc41b76b41e87a91cefd339870499ba424c6c0d9bfd3d16`.
+Builds signed with any other key will not install over it. The
+keystore and `keystore.properties` are private, are excluded by
+`.gitignore`, and must never be committed or shipped in a source zip.
+Download installable APKs from GitHub Releases. Source changes from
+other builders should be pushed here, then the release APK is built
+and signed with the original key before publishing.
 Minification is off so LSPosed can load `HookEntry` by its exact name
 from `assets/xposed_init`.

@@ -91,6 +91,8 @@ internal object JsHelper {
     e.stopImmediatePropagation();
 
     var clean = stripObj(plain);
+    try { console.log('[OAF] obj-strip path=paste plainRemoved=' +
+      (plain.length - clean.length) + ' htmlHadObj=' + hasObj(html)); } catch (eLog) {}
     if (!clean && html) {
       var tmp = document.createElement('div');
       tmp.innerHTML = stripObj(html);
@@ -103,6 +105,8 @@ internal object JsHelper {
     if (insertingCleanText) return;
     var data = e.data;
     if (hasObj(data)) {
+      try { console.log('[OAF] obj-strip path=beforeinput type=' +
+        (e.inputType || '?')); } catch (eLog) {}
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
@@ -113,6 +117,8 @@ internal object JsHelper {
       var dropped = '';
       try { dropped = e.dataTransfer.getData('text/plain') || ''; } catch (err) {}
       if (hasObj(dropped)) {
+        try { console.log('[OAF] obj-strip path=beforeinput-drop type=' +
+          (e.inputType || '?')); } catch (eLog) {}
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -151,6 +157,23 @@ internal object JsHelper {
       languageModule = null;
     }
     return languageModule;
+  }
+
+  var stateModule = null;
+  var stateModuleLastTry = 0;
+  function getStateModule() {
+    if (stateModule) return stateModule;
+    var now = Date.now();
+    if (now - stateModuleLastTry < 5000) return null;
+    stateModuleLastTry = now;
+    try {
+      var req = window.require;
+      if (typeof req !== 'function') return null;
+      stateModule = req('@codemirror/state');
+    } catch (e) {
+      stateModule = null;
+    }
+    return stateModule;
   }
 
   // Fallback when require('@codemirror/language') is unavailable:
@@ -258,6 +281,352 @@ internal object JsHelper {
     if (!cm || !cm.state || !cm.state.doc || !cm.viewport) return null;
     return cm;
   }
+
+  /* ---------------------------------------------------------------
+     Fix 1b (2.71): remove U+FFFC that is ALREADY in a note.
+     The input/clipboard/paste strippers only stop new OBJ from
+     entering through those routes. OBJ already stored in the file
+     (pasted before the module, synced from another device, written
+     by a plugin or an external editor) rendered forever as dashed
+     OBJ boxes, e.g. two before a bold span and three before a
+     heading line. So scan each visible markdown leaf's document
+     and delete every U+FFFC through a normal CodeMirror dispatch:
+     selection and scroll map through the changes, the edit is in
+     undo history, and Obsidian saves/syncs the cleaned file.
+     Every note therefore cleans itself when opened; there is no
+     vault-wide sweep and no sync storm. Reading view has no
+     contenteditable to protect, so its rendered text nodes are
+     stripped directly for an immediate visual fix, with a
+     vault.process fallback when no editor instance exists.
+     Never touches .cm-content DOM text nodes: CodeMirror owns
+     that DOM and would read the mutation back as a user edit.
+     --------------------------------------------------------------- */
+  var objCleanDocSeen = (typeof WeakMap === 'function') ? new WeakMap() : null;
+  var objVaultInFlight = {};
+  var objVaultLastTry = {};
+
+  // Merge consecutive U+FFFC into one deletion range each.
+  // Returns { changes: [{from,to}...], count: totalChars }.
+  function buildObjChanges(text) {
+    var changes = [];
+    var count = 0;
+    var i = text.indexOf(OBJ);
+    while (i !== -1) {
+      var j = i + 1;
+      while (j < text.length && text.charAt(j) === OBJ) j++;
+      changes.push({ from: i, to: j });
+      count += (j - i);
+      i = text.indexOf(OBJ, j);
+    }
+    return { changes: changes, count: count };
+  }
+
+  // Strict editor lookup for cleaning: no DOM fallback, so a
+  // preview leaf can never dispatch into another leaf's editor.
+  function cmOfStrict(view) {
+    var cm = null;
+    if (view.editor && view.editor.cm) cm = view.editor.cm;
+    else if (view.cm) cm = view.cm;
+    else if (view.editMode && view.editMode.cm) cm = view.editMode.cm;
+    if (!cm || !cm.state || !cm.state.doc || typeof cm.dispatch !== 'function') {
+      return null;
+    }
+    return cm;
+  }
+
+  function stripPreviewDom(leaf) {
+    // Reading view only. Returns how many U+FFFC were removed
+    // from rendered text nodes.
+    var removed = 0;
+    try {
+      var root = leaf.view && leaf.view.containerEl;
+      if (!root || !root.querySelector) return 0;
+      var preview = root.querySelector('.markdown-preview-view');
+      if (!preview) return 0;
+      var walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        var v = node.nodeValue;
+        if (v && v.indexOf(OBJ) !== -1) {
+          var clean = stripObj(v);
+          removed += (v.length - clean.length);
+          node.nodeValue = clean;
+        }
+      }
+    } catch (e) {}
+    return removed;
+  }
+
+  function cleanObjInLeaf(leaf) {
+    if (!leaf || !leaf.view || leaf.isDeferred) return;
+    if (!isActiveLeaf(leaf) && leafIsHidden(leaf)) return;
+    var vs = viewState(leaf.view);
+    var path = '';
+    try { path = (leaf.view.file && leaf.view.file.path) || ''; } catch (e) {}
+    var cm = cmOfStrict(leaf.view);
+    if (cm) {
+      // Do not dispatch into an active IME composition; the
+      // watchdog retries once composition ends.
+      if (cm.composing) return;
+      var doc = cm.state.doc;
+      // CodeMirror docs are immutable: same object means the
+      // document has not changed since the last clean check.
+      if (objCleanDocSeen && objCleanDocSeen.get(cm) === doc) {
+        if (vs.mode === 'preview') stripPreviewDom(leaf);
+        return;
+      }
+      var text = '';
+      try { text = doc.toString(); } catch (e2) { return; }
+      if (text.indexOf(OBJ) === -1) {
+        if (objCleanDocSeen) objCleanDocSeen.set(cm, doc);
+        if (vs.mode === 'preview') stripPreviewDom(leaf);
+        return;
+      }
+      var built = buildObjChanges(text);
+      if (!built.changes.length) return;
+      // Live Reading (2.72): its transactionFilter blocks docChanged
+      // transactions unless they carry allowLiveReadingChange, are
+      // remote, or have addToHistory === false with no userEvent.
+      // A plain {changes} dispatch is silently dropped there, which
+      // is why OBJ survived in Live Reading. Annotate accordingly
+      // when the leaf is in Live Reading; the deletion then is not
+      // in undo history, which is fine for a placeholder character.
+      var spec = { changes: built.changes };
+      var liveReading = false;
+      try {
+        var rootEl = leaf.view.containerEl;
+        liveReading = !!(rootEl && rootEl.querySelector &&
+          rootEl.querySelector('.live-reading-cm')) ||
+          (cm.contentDOM &&
+           cm.contentDOM.getAttribute('contenteditable') === 'false');
+      } catch (eLR) {}
+      if (liveReading) {
+        var stateMod = getStateModule();
+        if (stateMod && stateMod.Transaction &&
+            stateMod.Transaction.addToHistory) {
+          spec.annotations = stateMod.Transaction.addToHistory.of(false);
+        }
+      }
+      try {
+        cm.dispatch(spec);
+      } catch (e3) {
+        log('obj-clean dispatch failed for ' + (path || '?') + ': ' + e3);
+        vaultCleanLeaf(leaf, path);
+        return;
+      }
+      // Verify, do not assume: a transaction filter can drop the
+      // change without throwing. If OBJ is still in the document,
+      // clean the file through vault.process instead; Obsidian
+      // reloads the leaf from disk and Live Reading rerenders.
+      var after = '';
+      try { after = cm.state.doc.toString(); } catch (e4) {}
+      if (after.indexOf(OBJ) !== -1) {
+        log('obj-clean dispatch blocked (liveReading=' + liveReading +
+            ') for ' + (path || '?') + ', falling back to vault.process');
+        vaultCleanLeaf(leaf, path);
+        if (vs.mode === 'preview') stripPreviewDom(leaf);
+        return;
+      }
+      if (objCleanDocSeen) objCleanDocSeen.set(cm, cm.state.doc);
+      log('obj-clean removed ' + built.count + ' U+FFFC from ' +
+          (path || 'open note') + ' liveReading=' + liveReading);
+      if (vs.mode === 'preview') stripPreviewDom(leaf);
+      return;
+    }
+    // No editor instance (pure Reading view): fix the rendered
+    // DOM now and the file itself via vault.process.
+    if (vs.mode !== 'preview') return;
+    var domRemoved = stripPreviewDom(leaf);
+    if (domRemoved) vaultCleanLeaf(leaf, path);
+  }
+
+  // Clean one file on disk via vault.process, throttled per file
+  // so the 700ms watchdog cannot loop on it. Used when there is
+  // no editor, or when a transaction filter blocked the dispatch.
+  function vaultCleanLeaf(leaf, path) {
+    try {
+      var app = window.app;
+      var file = leaf && leaf.view && leaf.view.file;
+      if (!app || !app.vault || typeof app.vault.process !== 'function' ||
+          !file || !path) return;
+      var now = Date.now();
+      if (objVaultInFlight[path]) return;
+      if (now - (objVaultLastTry[path] || 0) < 10000) return;
+      objVaultLastTry[path] = now;
+      objVaultInFlight[path] = true;
+      var done = function () { delete objVaultInFlight[path]; };
+      var removed = 0;
+      var p = app.vault.process(file, function (data) {
+        var clean = stripObj(data);
+        removed = data.length - clean.length;
+        return clean;
+      });
+      if (p && typeof p.then === 'function') {
+        p.then(function () {
+          done();
+          log('obj-clean vault.process removed ' + removed +
+              ' U+FFFC from ' + path);
+        }, done);
+      } else {
+        done();
+      }
+    } catch (e) {}
+  }
+
+  function cleanObjInOpenNotes() {
+    if (modalOpen()) return;
+    try {
+      var leaves = getMarkdownLeaves();
+      for (var i = 0; i < leaves.length; i++) {
+        cleanObjInLeaf(leaves[i]);
+      }
+    } catch (e) {}
+  }
+
+  /* One-time vault-wide OBJ scrub (2.73, user-approved Dec 22;
+     hardened in 2.74). Input strippers and clean-on-open cannot
+     reach OBJ already stored in notes that are never opened
+     (vault scan found 133 U+FFFC across 6 notes). This scans
+     every markdown file once, sequentially, yielding to the UI
+     thread, and rewrites only files that actually contain
+     U+FFFC, via vault.process so the write is atomic. Files open
+     in a leaf are skipped: the clean-on-open path owns those,
+     and process() under a live editor could fight unsaved
+     edits. Open state is re-checked per file, immediately
+     before both the read and the write, so a note opened
+     mid-scan is skipped too. The done flag is per-vault
+     (localStorage is app-wide, so a single flag would leave a
+     second vault unscrubbed) and is set only after a scan with
+     zero read/write failures, so an interrupted or partially
+     failed run retries on next launch; the scrub is idempotent.
+     Manual rerun: window.__oafObjVaultScrub(true) forces a
+     fresh scan. */
+  var OBJ_SCRUB_FLAG = 'oaf-obj-vault-scrub-v1';
+  function objScrubFlagKey(app) {
+    var id = '';
+    try {
+      if (app && app.vault && typeof app.vault.getName === 'function') {
+        id = app.vault.getName() || '';
+      }
+    } catch (eName) {}
+    try {
+      var adapter = app && app.vault && app.vault.adapter;
+      var base = '';
+      if (adapter) {
+        if (typeof adapter.getBasePath === 'function') {
+          base = adapter.getBasePath() || '';
+        } else if (adapter.basePath) {
+          base = adapter.basePath;
+        }
+      }
+      if (base) id = id + '|' + base;
+    } catch (eBase) {}
+    if (!id) return OBJ_SCRUB_FLAG;
+    try { id = encodeURIComponent(id); } catch (eEnc) {}
+    return OBJ_SCRUB_FLAG + ':' + id;
+  }
+  function scrubVaultOnce(force) {
+    try {
+      if (window.__oafObjScrubRunning) return;
+      var app = window.app;
+      if (!app || !app.vault ||
+          typeof app.vault.getMarkdownFiles !== 'function' ||
+          typeof app.vault.read !== 'function' ||
+          typeof app.vault.process !== 'function') return;
+      var flagKey = objScrubFlagKey(app);
+      if (!force) {
+        try {
+          if (window.localStorage &&
+              window.localStorage.getItem(flagKey)) return;
+        } catch (eFlag) {}
+        if (window.__oafObjScrubDone &&
+            window.__oafObjScrubDoneKey === flagKey) return;
+      }
+      window.__oafObjScrubRunning = true;
+      var isOpen = function (path) {
+        try {
+          var leaves = getMarkdownLeaves();
+          for (var i = 0; i < leaves.length; i++) {
+            var f = leaves[i].view && leaves[i].view.file;
+            if (f && f.path === path) return true;
+          }
+        } catch (eLeaves) {}
+        return false;
+      };
+      var files = app.vault.getMarkdownFiles();
+      var scanned = 0, cleanedFiles = 0, removedTotal = 0;
+      var skippedOpen = 0, failed = 0;
+      log('obj-scrub starting, ' + files.length + ' markdown files');
+      var idx = 0;
+      var finish = function () {
+        window.__oafObjScrubRunning = false;
+        if (failed === 0) {
+          window.__oafObjScrubDone = true;
+          window.__oafObjScrubDoneKey = flagKey;
+          try {
+            if (window.localStorage) {
+              window.localStorage.setItem(flagKey, JSON.stringify({
+                at: new Date().toISOString(), scanned: scanned,
+                cleanedFiles: cleanedFiles, removed: removedTotal
+              }));
+            }
+          } catch (eSet) {}
+        }
+        log('obj-scrub done scanned=' + scanned +
+            ' cleanedFiles=' + cleanedFiles +
+            ' removed=' + removedTotal +
+            ' skippedOpen=' + skippedOpen +
+            ' failed=' + failed +
+            (failed ? ' (flag not set, will retry next launch)' : ''));
+      };
+      var step = function () {
+        var batch = 0;
+        var next = function () {
+          if (idx >= files.length) { finish(); return; }
+          if (batch >= 10) { setTimeout(step, 50); return; }
+          batch++;
+          var file = files[idx++];
+          if (!file || !file.path) { next(); return; }
+          if (isOpen(file.path)) { skippedOpen++; next(); return; }
+          scanned++;
+          app.vault.read(file).then(function (data) {
+            if (!data || data.indexOf(OBJ) === -1) { next(); return; }
+            if (isOpen(file.path)) { skippedOpen++; next(); return; }
+            var removed = 0;
+            app.vault.process(file, function (current) {
+              var clean = stripObj(current);
+              removed = current.length - clean.length;
+              return clean;
+            }).then(function () {
+              if (removed > 0) {
+                cleanedFiles++;
+                removedTotal += removed;
+                log('obj-scrub removed ' + removed +
+                    ' U+FFFC from ' + file.path);
+              }
+              next();
+            }, function (eProcess) {
+              failed++;
+              log('obj-scrub write failed for ' + file.path +
+                  ': ' + eProcess);
+              next();
+            });
+          }, function (eRead) {
+            failed++;
+            log('obj-scrub read failed for ' + file.path +
+                ': ' + eRead);
+            next();
+          });
+        };
+        next();
+      };
+      step();
+    } catch (e) {
+      window.__oafObjScrubRunning = false;
+      log('obj-scrub failed: ' + e);
+    }
+  }
+  window.__oafObjVaultScrub = scrubVaultOnce;
 
   /* Enforce Live Preview. Two failure shapes seen on device:
      (a) the vault livePreview config flips off, so every note
@@ -755,16 +1124,23 @@ internal object JsHelper {
       var app = window.app;
       if (!app || !app.workspace || typeof app.workspace.on !== 'function') return false;
       var delayedNudges = function () {
+        cleanObjInOpenNotes();
         scheduleParseNudge();
+        setTimeout(cleanObjInOpenNotes, 300);
         setTimeout(scheduleParseNudge, 300);
+        setTimeout(cleanObjInOpenNotes, 1000);
         setTimeout(scheduleParseNudge, 1000);
       };
       app.workspace.on('file-open', delayedNudges);
       app.workspace.on('active-leaf-change', delayedNudges); app.workspace.on('active-leaf-change', function(leaf){ if(window.__oafSemanticAttach) window.__oafSemanticAttach(leaf); }); app.workspace.on('layout-change', function(){ try{ var leaf=app.workspace.activeLeaf; if(leaf&&window.__oafSemanticAttach) window.__oafSemanticAttach(leaf); }catch(e){} });
       if (!window.__oafModeScrollAttached) { window.__oafModeScrollAttached=true; app.workspace.on('active-leaf-change', function(leaf){ if(window.__oafModeScrollHandler) window.__oafModeScrollHandler(leaf); }); }
       workspaceEventsAttached = true;
+      setTimeout(function () { scrubVaultOnce(false); }, 4000);
+      cleanObjInOpenNotes();
       scheduleParseNudge();
+      setTimeout(cleanObjInOpenNotes, 300);
       setTimeout(scheduleParseNudge, 300);
+      setTimeout(cleanObjInOpenNotes, 1000);
       setTimeout(scheduleParseNudge, 1000);
       return true;
     } catch (e) {
@@ -903,6 +1279,7 @@ var lastModeScroll = new WeakMap();
   // split-screen, plugin reload). Cheap checks, 700ms cadence.
   setInterval(function () {
     if (document.visibilityState !== 'visible') return;
+    cleanObjInOpenNotes();
     nudgeParse();
     fitImagesToWidth();
     caretGuard(false);

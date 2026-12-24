@@ -153,7 +153,14 @@ class HookEntry : IXposedHookLoadPackage {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val text = param.args.getOrNull(textArgIndex) as? CharSequence
                         ?: return
-                    param.args[textArgIndex] = ObjStripper.strip(text)
+                    val clean = ObjStripper.strip(text)
+                    if (clean !== text) {
+                        log(
+                            "obj-strip path=$name(TextAttribute) " +
+                                "removed=${text.length - (clean?.length ?: 0)}"
+                        )
+                    }
+                    param.args[textArgIndex] = clean
                 }
             })
         } catch (t: Throwable) {
@@ -170,6 +177,7 @@ class HookEntry : IXposedHookLoadPackage {
                     val clip = param.result as? android.content.ClipData ?: return
                     val cleaned = ObjStripper.stripClip(clip)
                     if (cleaned !== clip) {
+                        log("obj-strip path=clipboard.getPrimaryClip")
                         param.result = cleaned
                     }
                 }

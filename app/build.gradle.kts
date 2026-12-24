@@ -24,8 +24,8 @@ android {
         applicationId = "com.obsidian.androidfixes"
         minSdk = 26
         targetSdk = 34
-        versionCode = 78
-        versionName = "2.70"
+        versionCode = 82
+        versionName = "2.74"
     }
 
     signingConfigs {

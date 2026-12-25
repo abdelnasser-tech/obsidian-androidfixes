@@ -12,7 +12,7 @@ class MainActivity : Activity() {
             textSize = 16f
             setPadding(48, 48, 48, 48)
             text = """
-                Obsidian Android Fixes 2.77
+                Obsidian Android Fixes 2.78
 
                 LSPosed module for md.obsidian.
 

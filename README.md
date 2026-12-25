@@ -11,6 +11,8 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
+Version 2.78 adds a teardrop refresh after app-switch return. AH2 evidence showed nothing reloads, caret, selection, and scroll stay fixed, and the toolbar and keyboard slide in for about 500ms. After 600ms, a non-collapsed selection is re-issued identically once so the native handle redraws at current coordinates. Collapsed caret, CSS, toolbar, Live Reading, Parity Guard, spacing, and scroll restoration are untouched.
+
 Version 2.77 is an audit-fix build for caret and teardrop safety. Paste no longer intercepts file or image pastes, empty cleaned paste deletes the selection, text drop inserts at the drop point, range-targeted beforeinput defers to idle cleanup, stored OBJ cleanup preserves scroll position, Reading DOM cleanup skips active selections, pure-Reading vault cleanup rechecks mode inside vault.process and times out, clipboard label OBJ is stripped, and spans on surviving input text are preserved. No caret-guard, caret-pin, counter-scroll, toolbar, Live Reading, or Parity Guard code is changed.
 
 Version 2.76 adds one targeted startup H1 wrap fix. Cold-start evidence showed CodeMirror width settling from 411px to 411.429px, and that 0.429px threshold made a long H1 unwrap after load. The module sets Live Preview H1 letter-spacing to -0.57px, freeing enough width for the settled wrap during initial layout. No body text, vertical spacing, scroll, toolbar, Live Reading, or Parity Guard behavior is changed; only Live Preview H1 letter-spacing.

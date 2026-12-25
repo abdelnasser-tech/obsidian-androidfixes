@@ -1452,9 +1452,42 @@ var lastModeScroll = new WeakMap();
     }, true);
   }
 
+  // AH2 evidence Dec 24 2026: on app-switch return nothing reloads,
+  // caret/selection/scroll stay fixed, but toolbar/keyboard slide in
+  // for about 500ms. A native selection handle drawn from pre-switch
+  // screen coordinates can look displaced during that window. After
+  // the slide settles, re-issue the identical selection once so the
+  // handle redraws at current coords. Collapsed caret is untouched.
+  var handleRefreshTimer = null;
+  function refreshSelectionHandleAfterReturn() {
+    if (handleRefreshTimer) clearTimeout(handleRefreshTimer);
+    handleRefreshTimer = setTimeout(function () {
+      handleRefreshTimer = null;
+      try {
+        if (document.visibilityState !== 'visible') return;
+        var leaves = getMarkdownLeaves();
+        for (var i = 0; i < leaves.length; i++) {
+          var leaf = leaves[i];
+          if (!leaf || !leaf.view || leaf.isDeferred) continue;
+          if (!isActiveLeaf(leaf) && leafIsHidden(leaf)) continue;
+          var cm = cmOfStrict(leaf.view);
+          if (!cm || !cm.state || !cm.state.selection) continue;
+          var main = cm.state.selection.main;
+          if (!main || main.anchor === main.head) continue;
+          if (typeof cm.requestMeasure === 'function') cm.requestMeasure();
+          cm.dispatch({ selection: { anchor: main.anchor, head: main.head } });
+          log('teardrop-refresh selection ' + main.anchor + '/' + main.head);
+        }
+      } catch (e) {}
+    }, 600);
+  }
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') scheduleParseNudge();
+    if (document.visibilityState === 'visible') {
+      scheduleParseNudge();
+      refreshSelectionHandleAfterReturn();
+    }
   });
+  window.addEventListener('focus', refreshSelectionHandleAfterReturn);
 
   // Watchdog: Obsidian can drop Live Preview or stall parsing at
   // times no workspace event covers (return from background,

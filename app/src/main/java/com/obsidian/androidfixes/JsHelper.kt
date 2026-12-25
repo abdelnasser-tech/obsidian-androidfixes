@@ -1259,8 +1259,13 @@ internal object JsHelper {
       preInputCm = activeCm();
       preInputScrollTop = preInputCm ? preInputCm.scrollDOM.scrollTop : null;
     }, true);
-    document.addEventListener('input', function () {
+    document.addEventListener('input', function (ev) {
       lastInputMs = Date.now();
+      // Counter-scroll restore only for paste/cut/drop. On normal
+      // typing it fought caretGuard (AH2 Dec 24 logs: repeated
+      // restore+scroll oscillation while typing), causing screen jump.
+      var inputType = (ev && ev.inputType) || '';
+      if (inputType !== 'insertFromPaste' && inputType !== 'insertFromDrop' && inputType !== 'deleteByCut') return;
       if (preInputCm && preInputScrollTop !== null) {
         var cm = preInputCm;
         var target = preInputScrollTop;

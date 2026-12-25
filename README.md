@@ -11,6 +11,8 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
+Version 2.80 hardens return and typing paths after AH2 2.79 proof: teardrop refresh guards composing, typing idle, touch cancellation, and active leaf only, with window-focus trigger removed; drop caret placement skips hidden inactive leaves; watchdog caret-guard skips within 1500ms of input; keyboard restore uses SHOW_FORCED only as retry fallback instead of both show paths on first attempt.
+
 Version 2.78 adds a teardrop refresh after app-switch return. AH2 evidence showed nothing reloads, caret, selection, and scroll stay fixed, and the toolbar and keyboard slide in for about 500ms. After 600ms, a non-collapsed selection is re-issued identically once so the native handle redraws at current coordinates. Collapsed caret, CSS, toolbar, Live Reading, Parity Guard, spacing, and scroll restoration are untouched.
 
 Version 2.77 is an audit-fix build for caret and teardrop safety. Paste no longer intercepts file or image pastes, empty cleaned paste deletes the selection, text drop inserts at the drop point, range-targeted beforeinput defers to idle cleanup, stored OBJ cleanup preserves scroll position, Reading DOM cleanup skips active selections, pure-Reading vault cleanup rechecks mode inside vault.process and times out, clipboard label OBJ is stripped, and spans on surviving input text are preserved. No caret-guard, caret-pin, counter-scroll, toolbar, Live Reading, or Parity Guard code is changed.

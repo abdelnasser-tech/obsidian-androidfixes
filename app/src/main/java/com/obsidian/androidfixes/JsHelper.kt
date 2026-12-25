@@ -194,6 +194,7 @@ internal object JsHelper {
       for (var i = 0; i < leaves.length; i++) {
         var leaf = leaves[i];
         if (!leaf || !leaf.view || leaf.isDeferred) continue;
+        if (!isActiveLeaf(leaf) && leafIsHidden(leaf)) continue;
         var cm = cmOfStrict(leaf.view);
         if (!cm || typeof cm.posAtCoords !== 'function') continue;
         var pos = cm.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -1464,21 +1465,32 @@ var lastModeScroll = new WeakMap();
   // the slide settles, re-issue the identical selection once so the
   // handle redraws at current coords. Collapsed caret is untouched.
   var handleRefreshTimer = null;
+  var handleRefreshTouchMs = 0;
+  document.addEventListener('touchstart', function () {
+    handleRefreshTouchMs = Date.now();
+    if (handleRefreshTimer) {
+      clearTimeout(handleRefreshTimer);
+      handleRefreshTimer = null;
+    }
+  }, true);
   function refreshSelectionHandleAfterReturn() {
+    var scheduledMs = Date.now();
     if (handleRefreshTimer) clearTimeout(handleRefreshTimer);
     handleRefreshTimer = setTimeout(function () {
       handleRefreshTimer = null;
       try {
         if (document.visibilityState !== 'visible') return;
+        if (objComposing || Date.now() - lastObjInputMs < 1500) return;
+        if (handleRefreshTouchMs > scheduledMs) return;
         var leaves = getMarkdownLeaves();
         for (var i = 0; i < leaves.length; i++) {
           var leaf = leaves[i];
           if (!leaf || !leaf.view || leaf.isDeferred) continue;
-          if (!isActiveLeaf(leaf) && leafIsHidden(leaf)) continue;
+          if (!isActiveLeaf(leaf)) continue;
           var cm = cmOfStrict(leaf.view);
           if (!cm || !cm.state || !cm.state.selection) continue;
           var main = cm.state.selection.main;
-          if (!main || main.anchor === main.head) continue;
+          if (!main || main.anchor === main.head || cm.composing) continue;
           if (typeof cm.requestMeasure === 'function') cm.requestMeasure();
           cm.dispatch({ selection: { anchor: main.anchor, head: main.head } });
           log('teardrop-refresh selection ' + main.anchor + '/' + main.head);
@@ -1492,7 +1504,6 @@ var lastModeScroll = new WeakMap();
       refreshSelectionHandleAfterReturn();
     }
   });
-  window.addEventListener('focus', refreshSelectionHandleAfterReturn);
 
   // Watchdog: Obsidian can drop Live Preview or stall parsing at
   // times no workspace event covers (return from background,
@@ -1502,7 +1513,7 @@ var lastModeScroll = new WeakMap();
     cleanObjInOpenNotes();
     nudgeParse();
     fitImagesToWidth();
-    caretGuard(false);
+    if (Date.now() - lastObjInputMs >= 1500) caretGuard(false);
     try{ var rvP=document.querySelector('.markdown-preview-view p'); var rvS=document.querySelector('.markdown-preview-sizer'); if(rvP&&!window.__oafWidthDiagRV){window.__oafWidthDiagRV=true;var cs=getComputedStyle(rvP),ss=rvS?getComputedStyle(rvS):null;console.log('[OAF] widthdiag RV pW='+rvP.getBoundingClientRect().width.toFixed(2)+' pad='+cs.paddingLeft+'/'+cs.paddingRight+' ws='+cs.whiteSpace+' fs='+cs.fontSize+' lh='+cs.lineHeight+' sizerW='+(rvS?rvS.getBoundingClientRect().width.toFixed(2):'none')+' ls='+cs.letterSpacing+' ws2='+cs.wordSpacing+' fw='+cs.fontWeight+' fk='+cs.fontKerning+' ffs='+cs.fontFeatureSettings+' fvl='+cs.fontVariantLigatures+' tr='+cs.textRendering+' wb='+cs.wordBreak+' ow='+cs.overflowWrap+' sizerPad='+(ss?ss.paddingLeft+'/'+ss.paddingRight:'none'));} }catch(e){}
     try{ var lpL=document.querySelector('.markdown-source-view.mod-cm6 .cm-line'); var lpC=document.querySelector('.markdown-source-view.mod-cm6 .cm-content'); var lpS=document.querySelector('.markdown-source-view.mod-cm6 .cm-sizer'); var lpG=document.querySelector('.markdown-source-view.mod-cm6 .cm-gutters'); if(lpL&&lpL.textContent.trim()&&!window.__oafWidthDiagLP){window.__oafWidthDiagLP=true;var lcs=getComputedStyle(lpL),ccs=lpC?getComputedStyle(lpC):null,gcs=lpG?getComputedStyle(lpG):null;console.log('[OAF] widthdiag LP lineW='+lpL.getBoundingClientRect().width.toFixed(2)+' linePad='+lcs.paddingLeft+'/'+lcs.paddingRight+' ws='+lcs.whiteSpace+' fs='+lcs.fontSize+' lh='+lcs.lineHeight+' contentW='+(lpC?lpC.getBoundingClientRect().width.toFixed(2):'none')+' contentPad='+(ccs?ccs.paddingLeft+'/'+ccs.paddingRight:'none')+' sizerW='+(lpS?lpS.getBoundingClientRect().width.toFixed(2):'none')+' gutterW='+(lpG?lpG.getBoundingClientRect().width.toFixed(2):'none')+' ls='+lcs.letterSpacing+' ws2='+lcs.wordSpacing+' fw='+lcs.fontWeight+' fk='+lcs.fontKerning+' ffs='+lcs.fontFeatureSettings+' fvl='+lcs.fontVariantLigatures+' tr='+lcs.textRendering+' wb='+lcs.wordBreak+' ow='+lcs.overflowWrap+' gutterDisp='+(gcs?gcs.display:'none'));} }catch(e){}
   }, 700);

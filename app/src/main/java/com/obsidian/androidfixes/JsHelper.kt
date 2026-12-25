@@ -1039,7 +1039,7 @@ internal object JsHelper {
   if (styleRoot && !document.getElementById('oaf-scroll-padding')) {
     var oafStyle = document.createElement('style');
     oafStyle.id = 'oaf-scroll-padding';
-    oafStyle.textContent = '.markdown-source-view.mod-cm6 .cm-scroller{scroll-padding-bottom:0px!important}:root{--autoscroll-padding:0px!important}.markdown-source-view.mod-cm6 img.cm-widgetBuffer{display:inline!important;width:0!important;min-width:0!important;max-width:0!important;height:0!important;margin:0!important;padding:0!important}.markdown-source-view.mod-cm6 .cm-fold-indicator{display:none!important}';
+    oafStyle.textContent = '.markdown-source-view.mod-cm6 .cm-scroller{scroll-padding-bottom:0px!important}:root{--autoscroll-padding:0px!important}.markdown-source-view.mod-cm6 img.cm-widgetBuffer{display:inline!important;width:0!important;min-width:0!important;max-width:0!important;height:0!important;margin:0!important;padding:0!important}.markdown-source-view.mod-cm6 .cm-fold-indicator{display:none!important}.markdown-source-view.mod-cm6 .cm-line.HyperMD-header-1{letter-spacing:-0.57px!important}';
     styleRoot.appendChild(oafStyle);
   }
 

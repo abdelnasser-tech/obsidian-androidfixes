@@ -11,6 +11,8 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
+Version 2.76 adds one targeted startup H1 wrap fix. Cold-start evidence showed CodeMirror width settling from 411px to 411.429px, and that 0.429px threshold made a long H1 unwrap after load. The module sets Live Preview H1 letter-spacing to -0.57px, freeing enough width for the settled wrap during initial layout. No body text, spacing, scroll, toolbar, Live Reading, or Parity Guard behavior is changed.
+
 Version 2.75 hardens OBJ handling only. Non-cancelable and
 composition beforeinput events are deferred to idle cleanup
 instead of risking duplicate insertion. Text and HTML drops

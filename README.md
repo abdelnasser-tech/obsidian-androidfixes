@@ -11,7 +11,9 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
-Version 2.76 adds one targeted startup H1 wrap fix. Cold-start evidence showed CodeMirror width settling from 411px to 411.429px, and that 0.429px threshold made a long H1 unwrap after load. The module sets Live Preview H1 letter-spacing to -0.57px, freeing enough width for the settled wrap during initial layout. No body text, spacing, scroll, toolbar, Live Reading, or Parity Guard behavior is changed.
+Version 2.77 is an audit-fix build for caret and teardrop safety. Paste no longer intercepts file or image pastes, empty cleaned paste deletes the selection, text drop inserts at the drop point, range-targeted beforeinput defers to idle cleanup, stored OBJ cleanup preserves scroll position, Reading DOM cleanup skips active selections, pure-Reading vault cleanup rechecks mode inside vault.process and times out, clipboard label OBJ is stripped, and spans on surviving input text are preserved. No caret-guard, caret-pin, counter-scroll, toolbar, Live Reading, or Parity Guard code is changed.
+
+Version 2.76 adds one targeted startup H1 wrap fix. Cold-start evidence showed CodeMirror width settling from 411px to 411.429px, and that 0.429px threshold made a long H1 unwrap after load. The module sets Live Preview H1 letter-spacing to -0.57px, freeing enough width for the settled wrap during initial layout. No body text, vertical spacing, scroll, toolbar, Live Reading, or Parity Guard behavior is changed; only Live Preview H1 letter-spacing.
 
 Version 2.75 hardens OBJ handling only. Non-cancelable and
 composition beforeinput events are deferred to idle cleanup
@@ -26,6 +28,8 @@ open state inside vault.process, and times out hung reads or
 writes. TextAttribute hook install and failure are logged. No
 UI, parity, caret, scroll, toolbar, CSS, Live Reading, or Parity
 Guard behavior is changed.
+
+Version 2.74 hardens the vault OBJ scrub with a per-vault done flag, open-file rechecks before read and write, and no done flag after failures. It was device-proven on Dec 24, 2026: obj-clean removed 10 U+FFFC from the open note and obj-scrub removed the other 123 across 5 files, vault recount 0.
 
 Version 2.73 adds the user-approved one-time vault-wide OBJ
 scrub. Four seconds after workspace attach it scans every

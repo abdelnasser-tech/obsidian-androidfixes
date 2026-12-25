@@ -97,7 +97,12 @@ internal object JsHelper {
   }
 
   function insertCleanText(text) {
-    if (!text) return false;
+    if (!text) {
+      // Pasting only OBJ over a selection should delete the selection,
+      // matching native paste of empty cleaned content.
+      try { return document.execCommand('delete', false, null); }
+      catch (eDel) { return false; }
+    }
     insertingCleanText = true;
     try {
       return document.execCommand('insertText', false, text);
@@ -112,6 +117,14 @@ internal object JsHelper {
     if (insertingCleanText) return;
     var cd = e.clipboardData;
     if (!cd) return;
+    // Never convert a file/image paste to text.
+    try {
+      if (cd.files && cd.files.length) return;
+      var pasteTypes = cd.types || [];
+      for (var pt = 0; pt < pasteTypes.length; pt++) {
+        if (pasteTypes[pt] === 'Files') return;
+      }
+    } catch (eFiles) {}
     var plain = '';
     var html = '';
     try { plain = cd.getData('text/plain') || ''; } catch (err) {}
@@ -145,6 +158,14 @@ internal object JsHelper {
       return;
     }
     var data = e.data;
+    if (hasObj(data) && type !== 'insertText' &&
+        type !== 'insertReplacementText') {
+      // Unknown/range-targeted input types are not safely replaceable
+      // with insertText at the current selection. Defer to idle cleanup.
+      try { console.log('[OAF] obj-strip path=beforeinput-deferred type=' +
+        type + ' reason=target-range'); } catch (eLog2) {}
+      return;
+    }
     if (hasObj(data)) {
       try { console.log('[OAF] obj-strip path=beforeinput type=' +
         type); } catch (eLog) {}
@@ -167,6 +188,23 @@ internal object JsHelper {
     }
   }, true);
 
+  function placeCaretAtDropPoint(e) {
+    try {
+      var leaves = getMarkdownLeaves();
+      for (var i = 0; i < leaves.length; i++) {
+        var leaf = leaves[i];
+        if (!leaf || !leaf.view || leaf.isDeferred) continue;
+        var cm = cmOfStrict(leaf.view);
+        if (!cm || typeof cm.posAtCoords !== 'function') continue;
+        var pos = cm.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (pos == null) continue;
+        cm.dispatch({ selection: { anchor: pos } });
+        return true;
+      }
+    } catch (ePos) {}
+    return false;
+  }
+
   document.addEventListener('drop', function (e) {
     if (insertingCleanText || !e.dataTransfer) return;
     // Never intercept file or image drops. Text-only drops containing
@@ -180,6 +218,9 @@ internal object JsHelper {
     } catch (eTypes) {}
     var clean = cleanDataTransferText(e.dataTransfer);
     if (clean === null) return;
+    // Insert at the drop point, not the old caret. If the drop point
+    // cannot be resolved, let native drop run and idle cleanup remove OBJ.
+    if (!placeCaretAtDropPoint(e)) return;
     try { console.log('[OAF] obj-strip path=drop'); } catch (eLog) {}
     e.preventDefault();
     e.stopPropagation();
@@ -351,8 +392,9 @@ internal object JsHelper {
      OBJ boxes, e.g. two before a bold span and three before a
      heading line. So scan each visible markdown leaf's document
      and delete every U+FFFC through a normal CodeMirror dispatch:
-     selection and scroll map through the changes, the edit is in
-     undo history, and Obsidian saves/syncs the cleaned file.
+     selection maps through the changes, cleanup is excluded from
+     undo history when the state module is available, and Obsidian
+     saves/syncs the cleaned file.
      Every note therefore cleans itself when opened; there is no
      vault-wide sweep and no sync storm. Reading view has no
      contenteditable to protect, so its rendered text nodes are
@@ -402,13 +444,20 @@ internal object JsHelper {
     var nowWalk = Date.now();
     if (objPreviewLastWalk && leaf &&
         nowWalk - (objPreviewLastWalk.get(leaf) || 0) < 5000) return 0;
-    if (objPreviewLastWalk && leaf) objPreviewLastWalk.set(leaf, nowWalk);
     var removed = 0;
     try {
       var root = leaf.view && leaf.view.containerEl;
       if (!root || !root.querySelector) return 0;
       var preview = root.querySelector('.markdown-preview-view');
       if (!preview) return 0;
+      // Do not mutate text nodes under an active Reading selection;
+      // native teardrop anchors can collapse or shift.
+      try {
+        var sel = window.getSelection && window.getSelection();
+        if (sel && !sel.isCollapsed && sel.anchorNode &&
+            preview.contains(sel.anchorNode)) return 0;
+      } catch (eSel) {}
+      if (objPreviewLastWalk && leaf) objPreviewLastWalk.set(leaf, nowWalk);
       var walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
       var node;
       while ((node = walker.nextNode())) {
@@ -478,8 +527,19 @@ internal object JsHelper {
             (path || '?'));
         return;
       }
+      var scrollEl = null;
+      var scrollBefore = 0;
+      try {
+        scrollEl = cm.scrollDOM || null;
+        if (scrollEl) scrollBefore = scrollEl.scrollTop;
+      } catch (eScroll) {}
       try {
         cm.dispatch(spec);
+        // Keep the viewport anchored during idle cleanup so deleting
+        // OBJ above the caret does not fling the screen or teardrop.
+        if (scrollEl && scrollEl.scrollTop !== scrollBefore) {
+          scrollEl.scrollTop = scrollBefore;
+        }
       } catch (e3) {
         // Never vault.process underneath a live editor after a failed
         // dispatch. It can fight unsaved edits. Retry when idle.
@@ -528,7 +588,20 @@ internal object JsHelper {
       objVaultInFlight[path] = true;
       var done = function () { delete objVaultInFlight[path]; };
       var removed = 0;
+      setTimeout(function () {
+        if (objVaultInFlight[path]) {
+          delete objVaultInFlight[path];
+          log('obj-clean vault.process timeout for ' + path);
+        }
+      }, 15000);
       var p = app.vault.process(file, function (data) {
+        // Recheck inside the transform: if the leaf gained an editor
+        // while process was pending, do not write under it.
+        try {
+          if (cmOfStrict(leaf.view)) return data;
+          var nowVs = viewState(leaf.view);
+          if (nowVs.mode !== 'preview') return data;
+        } catch (eRecheck) { return data; }
         var clean = stripObj(data);
         removed = data.length - clean.length;
         return clean;

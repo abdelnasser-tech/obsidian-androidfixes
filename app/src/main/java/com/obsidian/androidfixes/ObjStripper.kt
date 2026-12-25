@@ -2,6 +2,8 @@ package com.obsidian.androidfixes
 
 import android.content.ClipData
 import android.content.ClipDescription
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 
 /**
  * Removes U+FFFC OBJECT REPLACEMENT CHARACTER from text.
@@ -24,19 +26,30 @@ internal object ObjStripper {
 
     /**
      * Returns [text] unchanged (same instance) when it contains no U+FFFC,
-     * otherwise a stripped copy. Spans are intentionally dropped on the
-     * stripped copy: the placeholder spans are exactly what is being removed,
-     * and plain text is what the editor should receive.
+     * otherwise a stripped copy. Spans on surviving text are preserved
+     * with adjusted offsets so IME composing/annotation display is kept.
      */
     fun strip(text: CharSequence?): CharSequence? {
         if (text == null) return null
         if (!containsObj(text)) return text
         val sb = StringBuilder(text.length)
+        val map = IntArray(text.length + 1)
         for (i in text.indices) {
+            map[i] = sb.length
             val c = text[i]
             if (c != OBJ) sb.append(c)
         }
-        return sb.toString()
+        map[text.length] = sb.length
+        if (text !is Spanned) return sb.toString()
+        val out = SpannableStringBuilder(sb)
+        for (span in text.getSpans(0, text.length, Any::class.java)) {
+            val start = map[text.getSpanStart(span).coerceIn(0, text.length)]
+            val end = map[text.getSpanEnd(span).coerceIn(0, text.length)]
+            if (end > start) {
+                out.setSpan(span, start, end, text.getSpanFlags(span))
+            }
+        }
+        return out
     }
 
     fun stripString(text: String?): String? {
@@ -55,7 +68,7 @@ internal object ObjStripper {
         var dirty = false
         for (i in 0 until clip.itemCount) {
             val item = clip.getItemAt(i)
-            if (containsObj(item.text) || containsObj(item.htmlText)) {
+            if (containsObj(item.text) || containsObj(item.htmlText) || containsObj(clip.description.label)) {
                 dirty = true
                 break
             }
@@ -69,7 +82,8 @@ internal object ObjStripper {
             ClipData.Item(strip(item.text), stripString(item.htmlText), item.intent, item.uri)
         }
         if (items.isEmpty()) return clip
-        val cleaned = ClipData(ClipDescription(description.label, mimeTypes), items[0])
+        val cleaned = ClipData(ClipDescription(strip(description.label), mimeTypes), items[0])
+        try { cleaned.description.extras = description.extras } catch (_: Throwable) {}
         for (i in 1 until items.size) {
             cleaned.addItem(items[i])
         }

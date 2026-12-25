@@ -11,6 +11,20 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
+Version 2.75 hardens OBJ handling only. Non-cancelable and
+composition beforeinput events are deferred to idle cleanup
+instead of risking duplicate insertion. Text and HTML drops
+containing U+FFFC are cleaned without intercepting file drops.
+Paste HTML uses DOMParser. Stored cleanup uses
+addToHistory=false when available and never rewrites through
+vault.process underneath a live editor. Reading DOM cleanup is
+throttled. OBJ scanning waits for 1500ms typing idle. Vault
+scrub does not mark done when open notes were skipped, rechecks
+open state inside vault.process, and times out hung reads or
+writes. TextAttribute hook install and failure are logged. No
+UI, parity, caret, scroll, toolbar, CSS, Live Reading, or Parity
+Guard behavior is changed.
+
 Version 2.73 adds the user-approved one-time vault-wide OBJ
 scrub. Four seconds after workspace attach it scans every
 markdown file sequentially (yielding every 10 files), skips

@@ -63,6 +63,38 @@ internal object JsHelper {
      undo history and the current mode.
      --------------------------------------------------------------- */
   var insertingCleanText = false;
+  var lastObjInputMs = 0;
+  var objComposing = false;
+  document.addEventListener('beforeinput', function () {
+    lastObjInputMs = Date.now();
+  }, true);
+  document.addEventListener('input', function () {
+    lastObjInputMs = Date.now();
+  }, true);
+  document.addEventListener('compositionstart', function () {
+    objComposing = true;
+    lastObjInputMs = Date.now();
+  }, true);
+  document.addEventListener('compositionend', function () {
+    objComposing = false;
+    lastObjInputMs = Date.now();
+  }, true);
+  function htmlToText(html) {
+    try {
+      var doc = new DOMParser().parseFromString(stripObj(html), 'text/html');
+      return (doc && doc.body && doc.body.textContent) || '';
+    } catch (e) { return ''; }
+  }
+  function cleanDataTransferText(dt) {
+    var plain = '';
+    var html = '';
+    try { plain = dt.getData('text/plain') || ''; } catch (e) {}
+    try { html = dt.getData('text/html') || ''; } catch (e2) {}
+    if (!hasObj(plain) && !hasObj(html)) return null;
+    var clean = stripObj(plain);
+    if (!clean && html) clean = htmlToText(html);
+    return clean;
+  }
 
   function insertCleanText(text) {
     if (!text) return false;
@@ -93,38 +125,66 @@ internal object JsHelper {
     var clean = stripObj(plain);
     try { console.log('[OAF] obj-strip path=paste plainRemoved=' +
       (plain.length - clean.length) + ' htmlHadObj=' + hasObj(html)); } catch (eLog) {}
-    if (!clean && html) {
-      var tmp = document.createElement('div');
-      tmp.innerHTML = stripObj(html);
-      clean = tmp.textContent || '';
-    }
+    if (!clean && html) clean = htmlToText(html);
     insertCleanText(clean);
   }, true);
 
   document.addEventListener('beforeinput', function (e) {
     if (insertingCleanText) return;
+    var type = e.inputType || '';
+    var composition = objComposing || e.isComposing ||
+      type === 'insertCompositionText' || type === 'deleteCompositionText';
+    // Composition beforeinput is not reliably cancelable. Intercepting
+    // it and inserting cleaned text can duplicate the original text.
+    // Let it land; idle clean-on-open removes any OBJ afterward.
+    if (composition || e.cancelable === false) {
+      if (hasObj(e.data)) {
+        try { console.log('[OAF] obj-strip path=beforeinput-deferred type=' +
+          type + ' cancelable=' + !!e.cancelable); } catch (eLog) {}
+      }
+      return;
+    }
     var data = e.data;
     if (hasObj(data)) {
       try { console.log('[OAF] obj-strip path=beforeinput type=' +
-        (e.inputType || '?')); } catch (eLog) {}
+        type); } catch (eLog) {}
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
       insertCleanText(stripObj(data));
       return;
     }
-    if ((e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') && e.dataTransfer) {
-      var dropped = '';
-      try { dropped = e.dataTransfer.getData('text/plain') || ''; } catch (err) {}
-      if (hasObj(dropped)) {
+    if ((type === 'insertFromPaste' || type === 'insertFromDrop') && e.dataTransfer) {
+      var cleanDrop = cleanDataTransferText(e.dataTransfer);
+      if (cleanDrop !== null) {
         try { console.log('[OAF] obj-strip path=beforeinput-drop type=' +
-          (e.inputType || '?')); } catch (eLog) {}
+          type); } catch (eLog) {}
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        insertCleanText(stripObj(dropped));
+        insertCleanText(cleanDrop);
       }
     }
+  }, true);
+
+  document.addEventListener('drop', function (e) {
+    if (insertingCleanText || !e.dataTransfer) return;
+    // Never intercept file or image drops. Text-only drops containing
+    // OBJ are replaced with cleaned plain text.
+    try {
+      if (e.dataTransfer.files && e.dataTransfer.files.length) return;
+      var types = e.dataTransfer.types || [];
+      for (var i = 0; i < types.length; i++) {
+        if (types[i] === 'Files') return;
+      }
+    } catch (eTypes) {}
+    var clean = cleanDataTransferText(e.dataTransfer);
+    if (clean === null) return;
+    try { console.log('[OAF] obj-strip path=drop'); } catch (eLog) {}
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    insertCleanText(clean);
   }, true);
 
   /* ---------------------------------------------------------------
@@ -302,6 +362,7 @@ internal object JsHelper {
      that DOM and would read the mutation back as a user edit.
      --------------------------------------------------------------- */
   var objCleanDocSeen = (typeof WeakMap === 'function') ? new WeakMap() : null;
+  var objPreviewLastWalk = (typeof WeakMap === 'function') ? new WeakMap() : null;
   var objVaultInFlight = {};
   var objVaultLastTry = {};
 
@@ -336,7 +397,12 @@ internal object JsHelper {
 
   function stripPreviewDom(leaf) {
     // Reading view only. Returns how many U+FFFC were removed
-    // from rendered text nodes.
+    // from rendered text nodes. Throttled per leaf so the 700ms
+    // watchdog does not walk every text node forever.
+    var nowWalk = Date.now();
+    if (objPreviewLastWalk && leaf &&
+        nowWalk - (objPreviewLastWalk.get(leaf) || 0) < 5000) return 0;
+    if (objPreviewLastWalk && leaf) objPreviewLastWalk.set(leaf, nowWalk);
     var removed = 0;
     try {
       var root = leaf.view && leaf.view.containerEl;
@@ -400,18 +466,25 @@ internal object JsHelper {
           (cm.contentDOM &&
            cm.contentDOM.getAttribute('contenteditable') === 'false');
       } catch (eLR) {}
-      if (liveReading) {
-        var stateMod = getStateModule();
-        if (stateMod && stateMod.Transaction &&
-            stateMod.Transaction.addToHistory) {
-          spec.annotations = stateMod.Transaction.addToHistory.of(false);
-        }
+      var stateMod = getStateModule();
+      if (stateMod && stateMod.Transaction &&
+          stateMod.Transaction.addToHistory) {
+        spec.annotations = stateMod.Transaction.addToHistory.of(false);
+      } else if (liveReading) {
+        // Without addToHistory=false, Live Reading may block the
+        // dispatch. Do not rewrite the file under a live editor;
+        // retry on a later idle pass.
+        log('obj-clean deferred liveReading annotation unavailable for ' +
+            (path || '?'));
+        return;
       }
       try {
         cm.dispatch(spec);
       } catch (e3) {
-        log('obj-clean dispatch failed for ' + (path || '?') + ': ' + e3);
-        vaultCleanLeaf(leaf, path);
+        // Never vault.process underneath a live editor after a failed
+        // dispatch. It can fight unsaved edits. Retry when idle.
+        log('obj-clean dispatch failed, deferred for ' +
+            (path || '?') + ': ' + e3);
         return;
       }
       // Verify, do not assume: a transaction filter can drop the
@@ -421,9 +494,8 @@ internal object JsHelper {
       var after = '';
       try { after = cm.state.doc.toString(); } catch (e4) {}
       if (after.indexOf(OBJ) !== -1) {
-        log('obj-clean dispatch blocked (liveReading=' + liveReading +
-            ') for ' + (path || '?') + ', falling back to vault.process');
-        vaultCleanLeaf(leaf, path);
+        log('obj-clean dispatch blocked, deferred (liveReading=' +
+            liveReading + ') for ' + (path || '?'));
         if (vs.mode === 'preview') stripPreviewDom(leaf);
         return;
       }
@@ -475,6 +547,10 @@ internal object JsHelper {
 
   function cleanObjInOpenNotes() {
     if (modalOpen()) return;
+    // Typing safety: no OBJ scan or dispatch during composition or
+    // within 1500ms of input. This keeps cleanup off the typing path
+    // so it cannot contribute to screen movement or jank while typing.
+    if (objComposing || Date.now() - lastObjInputMs < 1500) return;
     try {
       var leaves = getMarkdownLeaves();
       for (var i = 0; i < leaves.length; i++) {
@@ -560,7 +636,7 @@ internal object JsHelper {
       var idx = 0;
       var finish = function () {
         window.__oafObjScrubRunning = false;
-        if (failed === 0) {
+        if (failed === 0 && skippedOpen === 0) {
           window.__oafObjScrubDone = true;
           window.__oafObjScrubDoneKey = flagKey;
           try {
@@ -577,7 +653,8 @@ internal object JsHelper {
             ' removed=' + removedTotal +
             ' skippedOpen=' + skippedOpen +
             ' failed=' + failed +
-            (failed ? ' (flag not set, will retry next launch)' : ''));
+            ((failed || skippedOpen) ?
+              ' (flag not set, will retry next launch)' : ''));
       };
       var step = function () {
         var batch = 0;
@@ -589,16 +666,46 @@ internal object JsHelper {
           if (!file || !file.path) { next(); return; }
           if (isOpen(file.path)) { skippedOpen++; next(); return; }
           scanned++;
+          var settled = false;
+          var timeout = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            failed++;
+            log('obj-scrub timeout for ' + file.path);
+            next();
+          }, 15000);
+          var settle = function () {
+            if (settled) return false;
+            settled = true;
+            clearTimeout(timeout);
+            return true;
+          };
           app.vault.read(file).then(function (data) {
-            if (!data || data.indexOf(OBJ) === -1) { next(); return; }
-            if (isOpen(file.path)) { skippedOpen++; next(); return; }
+            if (settled) return;
+            if (!data || data.indexOf(OBJ) === -1) {
+              if (settle()) next();
+              return;
+            }
+            if (isOpen(file.path)) {
+              skippedOpen++;
+              if (settle()) next();
+              return;
+            }
             var removed = 0;
+            var openedInProcess = false;
             app.vault.process(file, function (current) {
+              if (isOpen(file.path)) {
+                openedInProcess = true;
+                return current;
+              }
               var clean = stripObj(current);
               removed = current.length - clean.length;
               return clean;
             }).then(function () {
-              if (removed > 0) {
+              if (!settle()) return;
+              if (openedInProcess) {
+                skippedOpen++;
+              } else if (removed > 0) {
                 cleanedFiles++;
                 removedTotal += removed;
                 log('obj-scrub removed ' + removed +
@@ -606,12 +713,14 @@ internal object JsHelper {
               }
               next();
             }, function (eProcess) {
+              if (!settle()) return;
               failed++;
               log('obj-scrub write failed for ' + file.path +
                   ': ' + eProcess);
               next();
             });
           }, function (eRead) {
+            if (!settle()) return;
             failed++;
             log('obj-scrub read failed for ' + file.path +
                 ': ' + eRead);

@@ -121,6 +121,7 @@ class HookEntry : IXposedHookLoadPackage {
         val textAttributeClass = try {
             Class.forName("android.view.inputmethod.TextAttribute")
         } catch (t: Throwable) {
+            log("obj-strip TextAttribute unavailable: $t")
             return
         }
         hookWrapperTextMethod(
@@ -146,6 +147,7 @@ class HookEntry : IXposedHookLoadPackage {
         val method = try {
             InputConnectionWrapper::class.java.getMethod(name, *parameterTypes)
         } catch (t: Throwable) {
+            log("obj-strip hook unavailable for InputConnectionWrapper.$name: $t")
             return
         }
         try {
@@ -163,6 +165,7 @@ class HookEntry : IXposedHookLoadPackage {
                     param.args[textArgIndex] = clean
                 }
             })
+            log("obj-strip hook installed for InputConnectionWrapper.$name")
         } catch (t: Throwable) {
             log("failed to hook InputConnectionWrapper.$name: $t")
         }

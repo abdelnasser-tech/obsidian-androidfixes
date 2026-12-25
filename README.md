@@ -11,7 +11,9 @@ U+FFFC stripping are not duplicated.
 
 ## Fixes
 
-Version 2.80 hardens return and typing paths after AH2 2.79 proof: teardrop refresh guards composing, typing idle, touch cancellation, and active leaf only, with window-focus trigger removed; drop caret placement skips hidden inactive leaves; watchdog caret-guard skips within 1500ms of input; keyboard restore uses SHOW_FORCED only as retry fallback instead of both show paths on first attempt.
+Version 2.81 merges the alternate 2.80 audit package: cancel teardrop refresh on touchstart, beforeinput, and keydown, use lastInputMs typing idle, log forced keyboard fallback. Version 2.80 builds on the 2.79 typing counter-scroll fix (counter-scroll now runs only for insertFromPaste, insertFromDrop, and deleteByCut) and closes the remaining audit gaps: hardens refreshSelectionHandleAfterReturn() to cancel on touchstart/beforeinput/keydown, gate on isActiveLeaf, non-composing, and 1500ms typing idle, and trigger only on visibilitychange; gates the 700ms watchdog caretGuard on 1500ms typing idle; restricts placeCaretAtDropPoint to non-hidden/active leaves; and avoids redundant SHOW_FORCED on the first API 30+ keyboard restore attempt when WindowInsetsController.show() succeeds. OBJ stripping/scrub, H1 letter-spacing, CSS, Live Reading, and Parity Guard are untouched.
+
+Version 2.79 gates counter-scroll restore in JsHelper.kt to insertFromPaste, insertFromDrop, and deleteByCut so normal typing no longer oscillates against caretGuard.
 
 Version 2.78 adds a teardrop refresh after app-switch return. AH2 evidence showed nothing reloads, caret, selection, and scroll stay fixed, and the toolbar and keyboard slide in for about 500ms. After 600ms, a non-collapsed selection is re-issued identically once so the native handle redraws at current coordinates. Collapsed caret, CSS, toolbar, Live Reading, Parity Guard, spacing, and scroll restoration are untouched.
 

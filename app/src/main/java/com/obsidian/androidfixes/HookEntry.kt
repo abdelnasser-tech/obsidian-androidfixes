@@ -679,16 +679,16 @@ class HookEntry : IXposedHookLoadPackage {
                 } catch (t: Throwable) {
                 }
             }
-            val imm = webView.context
-                .getSystemService(Context.INPUT_METHOD_SERVICE)
-                as? InputMethodManager
-            // SHOW_FORCED only as retry fallback. Calling both show paths
-            // on attempt 1 drives redundant IME/toolbar slide animation.
+            var forced = false
             if (!shown || attempt > 1) {
+                val imm = webView.context
+                    .getSystemService(Context.INPUT_METHOD_SERVICE)
+                    as? InputMethodManager
                 @Suppress("DEPRECATION")
                 imm?.showSoftInput(webView, InputMethodManager.SHOW_FORCED)
+                forced = true
             }
-            log("keyboard restore attempt $attempt insetsController=$shown")
+            log("keyboard restore attempt $attempt insetsController=$shown forced=$forced")
             if (attempt < 4) {
                 webView.postDelayed({
                     if (!isKeyboardVisible(webView)) {
